@@ -1,0 +1,49 @@
+data:
+  root_dir: data
+  raw_dir: raw
+  processed_dir: processed
+  symbols_file: symbols.parquet
+  raw_partition_dir: bars
+  adjust_factor_dir: adjust_factors
+  start_date: "2018-01-01"
+  end_date: null
+  adjustflag: "3"
+  frequencies: ["d", "w", "m", "5", "15", "30", "60"]
+  fetch_adjust_factors: true
+  use_cache: true
+
+database:
+  engine: clickhouse
+  host: "127.0.0.1"
+  port: 8123
+  username: "default"
+  password: ""
+  database: "stock_ml"
+  secure: false
+  batch_size: 5000
+  symbols_table: "security_master"
+  bars_table: "bars_raw"
+  adjust_factors_table: "adjust_factors"
+  create_views: true
+
+features:
+  feature_file: features.parquet
+  windows: [3, 5, 10, 20]
+  min_history: 30
+
+train:
+  model_dir: models
+  reports_dir: reports
+  dataset_file: train_dataset.parquet
+  model_file: lgbm_model.pkl
+  metrics_file: train_metrics.json
+  prediction_file: predictions.parquet
+  random_state: 42
+  train_ratio: 0.7
+  valid_ratio: 0.15
+  probability_threshold: 0.55
+
+backtest:
+  report_file: backtest_summary.json
+  probability_threshold: 0.55
+  hold_days: 1
