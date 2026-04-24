@@ -2,13 +2,14 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:24.8
     container_name: stock-clickhouse
+    restart: unless-stopped
     ports:
       - "8123:8123"
       - "9000:9000"
     environment:
       CLICKHOUSE_DB: stock_ml
-      CLICKHOUSE_USER: default
-      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_USER: stock_ml
+      CLICKHOUSE_PASSWORD: stock_ml_pass
     volumes:
-      - ./data/clickhouse:/var/lib/clickhouse
-      - ./logs/clickhouse:/var/log/clickhouse-server
+      - /data/stock/clickhouse:/var/lib/clickhouse
+      - /data/stock/clickhouse-logs:/var/log/clickhouse-server

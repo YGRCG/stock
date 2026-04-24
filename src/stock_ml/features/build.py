@@ -1,11 +1,21 @@
 from __future__ import annotations
 
+"""构建日线机器学习特征。
+
+特征数量说明：
+- 这里只统计派生特征列，不包含 `open`、`close` 等原始行情列，
+  也不包含目标列 `next_return` 和 `label`。
+- 特征总数 = 11 + 5 * len(config.features.windows)。
+- 在默认配置 `windows=[3, 5, 10, 20]` 下，本模块会构建 31 个特征。
+"""
+
 import argparse
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from stock_ml.common.clickhouse import create_client, query_bars
 from stock_ml.common.config import AppConfig, load_config
 from stock_ml.common.io import write_parquet
 
@@ -110,16 +120,45 @@ def run_feature_build(config: AppConfig) -> pd.DataFrame:
     return featured
 
 
+def run_feature_build_from_clickhouse(config: AppConfig) -> pd.DataFrame:
+    client = create_client(config)
+    try:
+        daily = query_bars(
+            client,
+            config,
+            frequency="d",
+            start_date=config.data.start_date,
+            end_date=config.data.end_date,
+        )
+    finally:
+        client.close()
+    if daily.empty:
+        raise FileNotFoundError("No daily rows found in ClickHouse for the configured date range.")
+    featured = build_features_from_daily(daily, config)
+    write_parquet(featured, config.feature_path)
+    write_parquet(featured, config.dataset_path)
+    return featured
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Build ML features from daily data.")
     parser.add_argument("--config", default="config.yaml", help="Path to YAML config.")
+    parser.add_argument(
+        "--source",
+        choices=["parquet", "clickhouse"],
+        default="parquet",
+        help="Feature input source. Use clickhouse to read daily bars directly from ClickHouse.",
+    )
     return parser
 
 
 def main() -> None:
     args = build_parser().parse_args()
     config = load_config(args.config)
-    featured = run_feature_build(config)
+    if args.source == "clickhouse":
+        featured = run_feature_build_from_clickhouse(config)
+    else:
+        featured = run_feature_build(config)
     print(f"Built features for {featured['symbol'].nunique()} symbols.")
 
 

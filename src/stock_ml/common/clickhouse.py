@@ -19,7 +19,7 @@ def load_clickhouse_client():
         import clickhouse_connect
     except ImportError as exc:
         raise RuntimeError(
-            "clickhouse-connect is not installed. Run `pip install -e .[dev]` first."
+            "clickhouse-connect is not installed. Run `uv sync --extra dev` first."
         ) from exc
     return clickhouse_connect
 
@@ -33,6 +33,8 @@ def create_client(config: AppConfig):
         password=config.database.password,
         database=config.database.database,
         secure=config.database.secure,
+        http_proxy="",
+        https_proxy="",
     )
 
 
@@ -101,17 +103,17 @@ def ensure_schema(client, config: AppConfig) -> None:
     if config.database.create_views:
         client.command(
             f"""
-            CREATE VIEW IF NOT EXISTS {config.database.database}.bars_forward_adjusted AS
+            CREATE OR REPLACE VIEW {config.database.database}.bars_forward_adjusted AS
             SELECT
                 b.symbol,
                 b.trade_time,
                 b.trade_date,
                 b.frequency,
-                b.open * af.fore_adjust_factor AS open,
-                b.high * af.fore_adjust_factor AS high,
-                b.low * af.fore_adjust_factor AS low,
-                b.close * af.fore_adjust_factor AS close,
-                b.pre_close * af.fore_adjust_factor AS pre_close,
+                b.open * coalesce(af.fore_adjust_factor, 1.0) AS open,
+                b.high * coalesce(af.fore_adjust_factor, 1.0) AS high,
+                b.low * coalesce(af.fore_adjust_factor, 1.0) AS low,
+                b.close * coalesce(af.fore_adjust_factor, 1.0) AS close,
+                b.pre_close * coalesce(af.fore_adjust_factor, 1.0) AS pre_close,
                 b.volume,
                 b.amount,
                 b.turn,
@@ -119,23 +121,31 @@ def ensure_schema(client, config: AppConfig) -> None:
                 b.pct_chg,
                 b.is_st
             FROM {config.database.database}.{config.database.bars_table} AS b
-            LEFT JOIN {config.database.database}.{config.database.adjust_factors_table} AS af
-                ON b.symbol = af.symbol AND b.trade_date = af.trade_date
+            ASOF LEFT JOIN
+            (
+                SELECT
+                    symbol,
+                    trade_date,
+                    fore_adjust_factor
+                FROM {config.database.database}.{config.database.adjust_factors_table}
+                ORDER BY symbol, trade_date
+            ) AS af
+                ON b.symbol = af.symbol AND b.trade_date >= af.trade_date
             """
         )
         client.command(
             f"""
-            CREATE VIEW IF NOT EXISTS {config.database.database}.bars_backward_adjusted AS
+            CREATE OR REPLACE VIEW {config.database.database}.bars_backward_adjusted AS
             SELECT
                 b.symbol,
                 b.trade_time,
                 b.trade_date,
                 b.frequency,
-                b.open * af.back_adjust_factor AS open,
-                b.high * af.back_adjust_factor AS high,
-                b.low * af.back_adjust_factor AS low,
-                b.close * af.back_adjust_factor AS close,
-                b.pre_close * af.back_adjust_factor AS pre_close,
+                b.open * coalesce(af.back_adjust_factor, 1.0) AS open,
+                b.high * coalesce(af.back_adjust_factor, 1.0) AS high,
+                b.low * coalesce(af.back_adjust_factor, 1.0) AS low,
+                b.close * coalesce(af.back_adjust_factor, 1.0) AS close,
+                b.pre_close * coalesce(af.back_adjust_factor, 1.0) AS pre_close,
                 b.volume,
                 b.amount,
                 b.turn,
@@ -143,8 +153,16 @@ def ensure_schema(client, config: AppConfig) -> None:
                 b.pct_chg,
                 b.is_st
             FROM {config.database.database}.{config.database.bars_table} AS b
-            LEFT JOIN {config.database.database}.{config.database.adjust_factors_table} AS af
-                ON b.symbol = af.symbol AND b.trade_date = af.trade_date
+            ASOF LEFT JOIN
+            (
+                SELECT
+                    symbol,
+                    trade_date,
+                    back_adjust_factor
+                FROM {config.database.database}.{config.database.adjust_factors_table}
+                ORDER BY symbol, trade_date
+            ) AS af
+                ON b.symbol = af.symbol AND b.trade_date >= af.trade_date
             """
         )
 
@@ -233,3 +251,50 @@ def insert_adjust_factors(client, config: AppConfig, factors: pd.DataFrame) -> i
         frame,
     )
     return len(frame)
+
+
+def query_bars(
+    client,
+    config: AppConfig,
+    frequency: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> pd.DataFrame:
+    sql = f"""
+        SELECT
+            symbol,
+            trade_time,
+            trade_date,
+            frequency,
+            open,
+            high,
+            low,
+            close,
+            pre_close,
+            volume,
+            amount,
+            turn,
+            trade_status,
+            pct_chg,
+            is_st,
+            source,
+            ingested_at
+        FROM {config.database.database}.{config.database.bars_table}
+        WHERE frequency = %(frequency)s
+    """
+    parameters: dict[str, str] = {"frequency": frequency}
+    if start_date:
+        sql += " AND trade_date >= toDate(%(start_date)s)"
+        parameters["start_date"] = start_date
+    if end_date:
+        sql += " AND trade_date <= toDate(%(end_date)s)"
+        parameters["end_date"] = end_date
+    sql += " ORDER BY symbol, trade_time"
+    frame = client.query_df(sql, parameters=parameters)
+    if frame.empty:
+        return frame
+    frame["trade_time"] = pd.to_datetime(frame["trade_time"])
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"])
+    if "ingested_at" in frame.columns:
+        frame["ingested_at"] = pd.to_datetime(frame["ingested_at"])
+    return frame

@@ -16,8 +16,8 @@ database:
   engine: clickhouse
   host: "127.0.0.1"
   port: 8123
-  username: "default"
-  password: ""
+  username: "stock_ml"
+  password: "stock_ml_pass"
   database: "stock_ml"
   secure: false
   batch_size: 5000

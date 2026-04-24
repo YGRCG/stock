@@ -27,3 +27,9 @@ def write_json(payload: dict, path: Path) -> None:
     ensure_parent(path)
     with path.open("w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=2)
+
+
+def write_text(content: str, path: Path) -> None:
+    ensure_parent(path)
+    with path.open("w", encoding="utf-8") as handle:
+        handle.write(content)
